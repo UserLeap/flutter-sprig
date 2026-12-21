@@ -52,6 +52,7 @@ android {
     }
     
     testOptions {
+        unitTests.returnDefaultValues = true
         unitTests.all {
             useJUnitPlatform()
             testLogging {
@@ -83,7 +84,7 @@ dependencies {
         implementation "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.6.4"
         implementation "org.jetbrains.kotlinx:kotlinx-coroutines-jdk8:1.6.4"
     } else {
-        implementation "com.userleap:userleap-android-sdk:2.30.3"
+        implementation "com.userleap:userleap-android-sdk:2.31.0"
     }
     
     // Test dependencies
