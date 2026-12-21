@@ -14,7 +14,6 @@ import com.userleap.EventPayload
 import com.userleap.EventListener
 import com.userleap.EventName
 import com.userleap.SurveyState
-import com.userleap.SprigSurveyResult
 import com.userleap.SprigUserInterfaceMode
 
 import android.app.Activity
@@ -25,17 +24,26 @@ import org.json.JSONObject
 import org.json.JSONArray
 
 /** SprigFlutterPlugin */
-class SprigFlutterPlugin :
+class SprigFlutterPlugin internal constructor(
+    private val track: (EventPayload) -> Unit,
+    private val postToMain: (() -> Unit) -> Unit,
+    private val postToMainDelayed: (Long, () -> Unit) -> Unit
+) :
     FlutterPlugin,
     MethodCallHandler,
     ActivityAware,
     EventChannel.StreamHandler {
+
+    constructor() : this(
+        { Sprig.track(it) },
+        { block -> Handler(Looper.getMainLooper()).post(block) },
+        { delayMs, block -> Handler(Looper.getMainLooper()).postDelayed(block, delayMs) }
+    )
     
     private lateinit var methodChannel: MethodChannel
     private lateinit var eventChannel: EventChannel
     private val TAG = "SprigLogger"
     private var activity: Activity? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
     
     // Store registered event listeners
     private val eventListeners = mutableMapOf<EventName, EventListener>()
@@ -305,7 +313,7 @@ class SprigFlutterPlugin :
             Log.d(TAG, "Prepared event data for Flutter: $eventData")
             
             // Send the event through EventChannel
-            mainHandler.post {
+            postToMain {
                 try {
                     eventSink?.let { sink ->
                         Log.d(TAG, "Sending event through EventChannel: $flutterEventName")
@@ -400,49 +408,52 @@ class SprigFlutterPlugin :
     }
 
     private fun handleTrack(call: MethodCall, result: Result) {
-        call.argument<String>("eventName")?.let {
-           val resultCallback = { surveyResult: SprigSurveyResult ->
-                mainHandler.post {
-                    result.success(mapOf(
-                        "surveyState" to surveyResult.surveyState.ordinal,
-                        "surveyId" to (surveyResult.surveyId ?: 0)
-                    ))
-                }
-                Unit
-            }
-            Sprig.track(EventPayload(event = it, resultCallback = resultCallback))
-        } ?: mainHandler.post {
-            result.success(mapOf("surveyState" to SurveyState.NO_SURVEY.ordinal, "surveyId" to null))
-        }
+        val payload = call.argument<String>("eventName")?.let { EventPayload(event = it) }
+        trackForResult(payload, result)
     }
 
     private fun handleTrackWithProperties(call: MethodCall, result: Result) {
         val eventName = call.argument<String>("eventName")
-        val userId = call.argument<String?>("userId")
-        val partnerAnonymousId = call.argument<String?>("partnerAnonymousId")
         val properties = call.argument<Map<String, Any>>("properties")
-        eventName?.let { eventName -> 
-            properties?.let { properties -> 
-                val payload = EventPayload(eventName, userId, partnerAnonymousId, properties)
-                Sprig.track(payload)
-            }
-        }
-        result.success(0)
+        val payload = if (eventName != null && properties != null) {
+            EventPayload(
+                event = eventName,
+                userId = call.argument<String?>("userId"),
+                partnerAnonymousId = call.argument<String?>("partnerAnonymousId"),
+                properties = properties
+            )
+        } else null
+        trackForResult(payload, result)
     }
 
     private fun handleTrackAndIdentify(call: MethodCall, result: Result) {
         val eventName = call.argument<String>("eventName")
         val userId = call.argument<String>("userId")
         val partnerAnonymousId = call.argument<String>("partnerAnonymousId")
-        eventName?.let { eventName -> 
-            userId?.let { userId -> 
-                partnerAnonymousId?.let { partnerAnonymousId -> 
-                    val payload = EventPayload(eventName, userId, partnerAnonymousId)
-                    Sprig.track(payload)
-                }
+        val payload = if (eventName != null && userId != null && partnerAnonymousId != null) {
+            EventPayload(eventName, userId, partnerAnonymousId)
+        } else null
+        trackForResult(payload, result)
+    }
+
+    private fun trackForResult(payload: EventPayload?, result: Result) {
+        if (payload == null) {
+            result.success(surveyResultMap(SurveyState.NO_SURVEY, 0))
+            return
+        }
+        var replied = false
+        val reply = { state: SurveyState, surveyId: Int ->
+            if (!replied) {
+                replied = true
+                result.success(surveyResultMap(state, surveyId))
             }
         }
-        result.success(0)
+        payload.resultCallback = { surveyResult ->
+            postToMain { reply(surveyResult.surveyState, surveyResult.surveyId) }
+        }
+        // The SDK skips the callback when it isn't ready, surveys are paused, or the survey is blocked.
+        postToMainDelayed(TRACK_RESULT_TIMEOUT_MS) { reply(SurveyState.NO_SURVEY, 0) }
+        track(payload)
     }
 
     private fun handleDismissActiveSurvey(call: MethodCall, result: Result) {
@@ -491,4 +502,16 @@ class SprigFlutterPlugin :
         
         Log.d(TAG, "All event listeners cleaned up")
     }
+}
+
+internal const val TRACK_RESULT_TIMEOUT_MS = 30_000L
+
+internal fun surveyResultMap(state: SurveyState, surveyId: Int): Map<String, Any> =
+    mapOf("surveyState" to state.toFlutterValue(), "surveyId" to surveyId)
+
+internal fun SurveyState.toFlutterValue(): Int = when (this) {
+    SurveyState.NO_SURVEY -> 0
+    SurveyState.READY -> 1
+    SurveyState.DISABLED -> 2
+    SurveyState.PREVIOUS_SURVEY_READY -> 3
 }

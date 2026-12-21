@@ -5,6 +5,13 @@
 <!-- chore: Changes to the build process or auxiliary tools and libraries -->
 <!-- breaking: A change that requires action from consumers -->
 
+### 0.12.0
+- chore: Update iOS SDK to v4.37.0.
+- chore: Update Android SDK to v2.31.0.
+- add: [iOS] Support for file upload question type.
+- fix: [impact: behavior] [iOS] Fixes for iPhone Duo layout issues.
+- fix: [impact: behavior] [Android] trackWithProperties and trackAndIdentify now return the survey result, so a survey presented on ready shows instead of blocking later tracks.
+
 ### 0.11.1
 - chore: Update iOS SDK to v4.36.5.
 - chore: Update Android SDK to v2.30.3.
